@@ -1,0 +1,353 @@
+{
+  "name": "Weekly GitHub Dev Summary with Claude",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                5
+              ],
+              "triggerAtHour": 17,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "4f8afaf7-0bb5-4a24-871d-1306213d5801",
+      "name": "Weekly Friday Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const repoFull = $env.GITHUB_REPO || 'owner/repo';\nconst [owner, repo] = repoFull.split('/');\nconst language = ($env.SUMMARY_LANGUAGE || 'EN').toUpperCase();\nconst destination = $env.SLACK_WEBHOOK_URL || $env.DISCORD_WEBHOOK_URL || '';\nconst model = $env.CLAUDE_MODEL || 'claude-sonnet-4-20250514';\nconst end = new Date();\nconst start = new Date(end.getTime() - 7 * 24 * 60 * 60 * 1000);\nconst day = (date) => date.toISOString().slice(0, 10);\nreturn [{ json: { owner, repo, repoFull, language, destination, model, startIso: start.toISOString(), endIso: end.toISOString(), startDate: day(start), endDate: day(end) } }];"
+      },
+      "id": "2082e2fd-9f17-4d2e-9c46-e830c0ed52c2",
+      "name": "Build Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -900,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.github.com/repos/' + $node[\"Build Config\"].json.owner + '/' + $node[\"Build Config\"].json.repo + '/commits' }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "since",
+              "value": "={{ $node[\"Build Config\"].json.startIso }}"
+            },
+            {
+              "name": "until",
+              "value": "={{ $node[\"Build Config\"].json.endIso }}"
+            },
+            {
+              "name": "per_page",
+              "value": "50"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.GITHUB_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "10f06912-a3fd-4f41-bc68-d8e44c8c975d",
+      "name": "Fetch Commits",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -660,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.github.com/search/issues",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ 'repo:' + $node[\"Build Config\"].json.repoFull + ' is:issue is:closed closed:' + $node[\"Build Config\"].json.startDate + '..' + $node[\"Build Config\"].json.endDate }}"
+            },
+            {
+              "name": "per_page",
+              "value": "50"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.GITHUB_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "83b78f6a-4c7a-4e0d-879b-338827fc2cb5",
+      "name": "Fetch Closed Issues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -420,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.github.com/search/issues",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ 'repo:' + $node[\"Build Config\"].json.repoFull + ' is:pr is:merged merged:' + $node[\"Build Config\"].json.startDate + '..' + $node[\"Build Config\"].json.endDate }}"
+            },
+            {
+              "name": "per_page",
+              "value": "50"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.GITHUB_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f2d974f2-5f4b-4eb8-aef1-08f8fb3169b7",
+      "name": "Fetch Merged PRs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -180,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = $node['Build Config'].json;\nconst commits = Array.isArray($node['Fetch Commits'].json) ? $node['Fetch Commits'].json : [];\nconst closedIssues = $node['Fetch Closed Issues'].json.items || [];\nconst mergedPrs = $node['Fetch Merged PRs'].json.items || [];\nconst compactCommits = commits.slice(0, 50).map((item) => ({ sha: item.sha?.slice(0, 7), message: item.commit?.message, author: item.commit?.author?.name, url: item.html_url }));\nconst compactIssues = closedIssues.slice(0, 50).map((item) => ({ number: item.number, title: item.title, url: item.html_url }));\nconst compactPrs = mergedPrs.slice(0, 50).map((item) => ({ number: item.number, title: item.title, url: item.html_url }));\nconst prompt = `Write a concise weekly narrative development summary in ${config.language} for ${config.repoFull}. Cover themes, notable commits, closed issues, merged PRs, and next-week risks. Keep it readable for a technical product team.\\n\\nRange: ${config.startDate} to ${config.endDate}\\n\\nCommits:\\n${JSON.stringify(compactCommits, null, 2)}\\n\\nClosed issues:\\n${JSON.stringify(compactIssues, null, 2)}\\n\\nMerged PRs:\\n${JSON.stringify(compactPrs, null, 2)}`;\nreturn [{ json: { ...config, prompt, claude_body: { model: config.model, max_tokens: 1200, messages: [{ role: 'user', content: prompt }] } } }];"
+      },
+      "id": "7f2a6bdf-5a10-44c4-97b5-9f312cf996db",
+      "name": "Assemble Claude Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.ANTHROPIC_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.claude_body) }}",
+        "options": {}
+      },
+      "id": "585b8fd1-cbb2-403e-a8cc-7957789477ee",
+      "name": "Generate Claude Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        340,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\nconst config = $node['Assemble Claude Request'].json;\nconst textBlocks = Array.isArray(response.content) ? response.content.filter((block) => block.type === 'text').map((block) => block.text) : [];\nconst summary = textBlocks.join('\\n\\n').trim() || 'No summary text returned.';\nreturn [{ json: { repoFull: config.repoFull, language: config.language, destination: config.destination, summary, slack_payload: { text: `Weekly dev summary for ${config.repoFull}\\n\\n${summary}` } } }];"
+      },
+      "id": "e21ce72a-174e-4b47-a2d2-579ef1f57786",
+      "name": "Format Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.destination }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.slack_payload) }}",
+        "options": {}
+      },
+      "id": "bf796108-73f2-4f5d-bbb8-bac8decb97ed",
+      "name": "Send Slack Or Discord Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        860,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Weekly Friday Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch Commits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Commits": {
+      "main": [
+        [
+          {
+            "node": "Fetch Closed Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Closed Issues": {
+      "main": [
+        [
+          {
+            "node": "Fetch Merged PRs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Merged PRs": {
+      "main": [
+        [
+          {
+            "node": "Assemble Claude Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Claude Request": {
+      "main": [
+        [
+          {
+            "node": "Generate Claude Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Claude Summary": {
+      "main": [
+        [
+          {
+            "node": "Format Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Summary": {
+      "main": [
+        [
+          {
+            "node": "Send Slack Or Discord Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "7a35f1b0-2db8-45d6-a88f-51a825009b7f",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "weekly-github-dev-summary-claude",
+  "tags": [
+    {
+      "name": "bounty"
+    },
+    {
+      "name": "weekly-summary"
+    }
+  ]
+}
